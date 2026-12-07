@@ -30,7 +30,7 @@ jobs:
   meta:
     timeout-minutes: 5
     runs-on: ubuntu-24.04
-    container: ghcr.io/linkerd/dev:v53-rust
+    container: ghcr.io/linkerd/dev:v56-rust
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
       - id: meta
@@ -69,18 +69,3 @@ jobs:
         with:
           name: kubert ${{ needs.meta.outputs.version }}
           generate_release_notes: true
-
-  # crate:
-  #   # Only publish the crate after the rest of the release succeeds.
-  #   needs: [meta, release]
-  #   timeout-minutes: 10
-  #   runs-on: ubuntu-24.04
-  #   container: ghcr.io/linkerd/dev:v53-rust
-  #   env:
-  #     RUSTFLAGS: '--cfg tokio_unstable'
-  #     RUSTDOCFLAGS: '--cfg tokio_unstable'
-  #   steps:
-  #     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-  #     - run: cargo publish --package=kubert --dry-run
-  #     - if: needs.meta.outputs.mode == 'release'
-  #       run: cargo publish --package=kubert --token=${{ secrets.CRATESIO_TOKEN }}

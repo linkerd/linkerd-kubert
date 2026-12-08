@@ -1,6 +1,6 @@
 [package]
 name = "kubert"
-version = "0.27.0"
+version = "0.27.1"
 edition = "2021"
 license = "Apache-2.0"
 description = "Kubernetes runtime helpers. Based on kube-rs."
@@ -136,7 +136,6 @@ server = [
     "hyper/server",
     "hyper-util/server",
     "hyper-util/server-auto",
-    "hyper-util/server-graceful",
     "hyper-util/service",
     "tokio/fs",
     "tokio/macros",
@@ -202,7 +201,7 @@ thiserror = { version = "2", optional = true }
 tokio = { workspace = true, optional = false, default-features = false }
 tokio-rustls = { workspace = true, optional = true }
 tokio-util = { version = "0.7", optional = true, default-features = false }
-tower-http = { version = "0.6.0", optional = true, default-features = false }
+tower-http = { version = "0.7.1", optional = true, default-features = false }
 tower = { version = "0.5", default-features = false, optional = true }
 tracing = { version = "0.1.31", optional = true }
 

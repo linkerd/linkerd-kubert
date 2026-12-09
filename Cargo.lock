@@ -1310,7 +1310,7 @@ dependencies = [
 
 [[package]]
 name = "kubert"
-version = "0.27.1"
+version = "0.28.0"
 dependencies = [
  "ahash",
  "backon",
@@ -1375,7 +1375,7 @@ dependencies = [
 
 [[package]]
 name = "kubert-prometheus-process"
-version = "0.2.4"
+version = "0.3.0"
 dependencies = [
  "libc",
  "procfs",
@@ -1385,7 +1385,7 @@ dependencies = [
 
 [[package]]
 name = "kubert-prometheus-tokio"
-version = "0.2.1"
+version = "0.3.0"
 dependencies = [
  "prometheus-client",
  "tokio",

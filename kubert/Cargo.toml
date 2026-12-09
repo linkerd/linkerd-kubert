@@ -1,6 +1,6 @@
 [package]
 name = "kubert"
-version = "0.27.1"
+version = "0.28.0"
 edition = "2021"
 license = "Apache-2.0"
 description = "Kubernetes runtime helpers. Based on kube-rs."
@@ -205,7 +205,7 @@ tower-http = { version = "0.7.1", optional = true, default-features = false }
 tower = { version = "0.5", default-features = false, optional = true }
 tracing = { version = "0.1.31", optional = true }
 
-kubert-prometheus-process = { version = "0.2.0", path = "../kubert-prometheus-process", optional = true }
+kubert-prometheus-process = { version = "0.3.0", path = "../kubert-prometheus-process", optional = true }
 
 [dependencies.clap]
 version = "4"
@@ -239,7 +239,7 @@ default-features = false
 features = ["env-filter", "fmt", "json", "smallvec", "tracing-log"]
 
 [target.'cfg(tokio_unstable)'.dependencies.kubert-prometheus-tokio]
-version = "0.2.0"
+version = "0.3.0"
 path = "../kubert-prometheus-tokio"
 optional = true
 features = ["rt"]

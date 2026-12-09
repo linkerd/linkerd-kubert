@@ -221,9 +221,13 @@ impl std::hash::Hash for Resource {
     }
 }
 
+/// Prefix of the checksum string returned below.
+const CHECKSUM_PREFIX: &str = "sha256:";
+
 /// Compute a SHA256 checksum of a hashable object.
 fn checksum<T: std::hash::Hash>(obj: &T) -> String {
     use sha2::{Digest, Sha256};
+    use std::fmt::Write;
     struct Sha256Hasher(Sha256);
     impl std::hash::Hasher for Sha256Hasher {
         fn finish(&self) -> u64 {
@@ -235,5 +239,41 @@ fn checksum<T: std::hash::Hash>(obj: &T) -> String {
     }
     let mut hasher = Sha256Hasher(Sha256::new());
     obj.hash(&mut hasher);
-    format!("sha256:{:x}", hasher.0.finalize())
+    let digest = hasher.0.finalize();
+    // base16 (hex) encode the digest into out
+    let mut out = String::with_capacity(CHECKSUM_PREFIX.len() + digest.len() * 2);
+    out.push_str(CHECKSUM_PREFIX);
+    for b in digest.iter() {
+        write!(out, "{b:02x}").expect("writing to a String cannot fail");
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Raw(&'static [u8]);
+
+    impl std::hash::Hash for Raw {
+        fn hash<H: std::hash::Hasher>(&self, h: &mut H) {
+            h.write(self.0);
+        }
+    }
+
+    #[test]
+    fn checksum_known_vector() {
+        assert_eq!(
+            checksum(&Raw(b"abc")),
+            "sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+    }
+
+    #[test]
+    fn checksum_empty_input() {
+        assert_eq!(
+            checksum(&Raw(b"")),
+            "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
+    }
 }

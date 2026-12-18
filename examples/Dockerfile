@@ -1,4 +1,4 @@
-FROM ghcr.io/linkerd/dev:v55-rust as build
+FROM ghcr.io/linkerd/dev:v56-rust as build
 WORKDIR /kubert
 COPY . .
 ENV CARGO_NET_RETRY=10 \

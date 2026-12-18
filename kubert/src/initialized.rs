@@ -34,6 +34,21 @@ pin_project_lite::pin_project! {
     }
 }
 
+pin_project_lite::pin_project! {
+    /// A wrapper that releases a `Handle` when the underlying `Stream` yields an item matching a
+    /// predicate.
+    ///
+    /// If the stream ends without yielding a matching item, the handle is retained until this
+    /// wrapper is dropped.
+    #[derive(Debug)]
+    pub struct ReleasesWhen<S, F> {
+        #[pin]
+        inner: S,
+        handle: Option<Handle>,
+        predicate: F,
+    }
+}
+
 // === impl Initialized ===
 
 impl Default for Initialized {
@@ -75,6 +90,19 @@ impl Handle {
     pub fn release_on_ready<T>(self, unready: T) -> ReleasesOnReady<T> {
         ReleasesOnReady::new(unready, self)
     }
+
+    /// Wraps a [`Stream`] in a [`ReleasesWhen`] that releases the handle once the stream yields an
+    /// item matching `predicate`.
+    ///
+    /// The predicate is not called again after the first match. If the stream ends before yielding
+    /// a matching item, the handle is retained until the wrapper is dropped.
+    pub fn release_when<S, F>(self, stream: S, predicate: F) -> ReleasesWhen<S, F>
+    where
+        S: Stream,
+        F: FnMut(&S::Item) -> bool,
+    {
+        ReleasesWhen::new(stream, self, predicate)
+    }
 }
 
 // === impl ReleasesOnReady ===
@@ -110,11 +138,44 @@ impl<S: Stream> Stream for ReleasesOnReady<S> {
     }
 }
 
+// === impl ReleasesWhen ===
+
+impl<S, F> ReleasesWhen<S, F> {
+    fn new(inner: S, handle: Handle, predicate: F) -> Self {
+        Self {
+            inner,
+            handle: Some(handle),
+            predicate,
+        }
+    }
+}
+
+impl<S, F> Stream for ReleasesWhen<S, F>
+where
+    S: Stream,
+    F: FnMut(&S::Item) -> bool,
+{
+    type Item = S::Item;
+
+    fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<S::Item>> {
+        let mut this = self.project();
+        let next = ready!(this.inner.as_mut().poll_next(cx));
+        if this.handle.is_some() {
+            if let Some(ref item) = next {
+                if (this.predicate)(item) {
+                    drop(this.handle.take());
+                }
+            }
+        }
+        Poll::Ready(next)
+    }
+}
+
 #[cfg(test)]
 mod test {
     use super::*;
     use tokio_stream::wrappers::ReceiverStream;
-    use tokio_test::{assert_pending, assert_ready, task};
+    use tokio_test::{assert_pending, assert_ready, assert_ready_eq, task};
 
     #[tokio::test]
     async fn initializes() {
@@ -169,6 +230,71 @@ mod test {
         assert_pending!(init.poll());
         tx.try_send("hello").unwrap();
         assert_ready!(rx.poll_next());
+        assert_ready!(init.poll());
+    }
+
+    #[tokio::test]
+    async fn initializes_on_matching_item() {
+        let mut init = Initialized::default();
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let calls_pred = calls.clone();
+        let (tx, mut rx) = {
+            let (tx, rx) = tokio::sync::mpsc::channel(4);
+            let rx = task::spawn(init.add_handle().release_when(
+                ReceiverStream::new(rx),
+                move |ev: &&str| {
+                    calls_pred.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                    *ev == "done"
+                },
+            ));
+            (tx, rx)
+        };
+        let mut init = task::spawn(init.initialized());
+
+        assert_pending!(rx.poll_next());
+        assert_pending!(init.poll());
+
+        tx.try_send("init").unwrap();
+        assert_ready_eq!(rx.poll_next(), Some("init"));
+        assert_pending!(init.poll());
+
+        tx.try_send("apply").unwrap();
+        assert_ready_eq!(rx.poll_next(), Some("apply"));
+        assert_pending!(init.poll());
+
+        tx.try_send("done").unwrap();
+        assert_ready_eq!(rx.poll_next(), Some("done"));
+        assert_ready!(init.poll());
+
+        // Predicate is not invoked again after the handle has been released.
+        tx.try_send("after").unwrap();
+        assert_ready_eq!(rx.poll_next(), Some("after"));
+        assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 3);
+    }
+
+    #[tokio::test]
+    async fn does_not_initialize_if_stream_ends_before_match() {
+        let mut init = Initialized::default();
+        let (tx, mut rx) = {
+            let (tx, rx) = tokio::sync::mpsc::channel(2);
+            let rx = task::spawn(
+                init.add_handle()
+                    .release_when(ReceiverStream::new(rx), |ev: &&str| *ev == "done"),
+            );
+            (tx, rx)
+        };
+        let mut init = task::spawn(init.initialized());
+
+        tx.try_send("init").unwrap();
+        drop(tx);
+        assert_ready_eq!(rx.poll_next(), Some("init"));
+        assert_pending!(init.poll());
+
+        assert_ready_eq!(rx.poll_next(), None);
+        assert_pending!(init.poll());
+
+        // Dropping the wrapper releases its handle.
+        drop(rx);
         assert_ready!(init.poll());
     }
 }

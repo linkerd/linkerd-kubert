@@ -1,12 +1,13 @@
 # Dependabot are scheduled to avoid contention with normal workday CI usage. We
-# start running updates at 10AM UTC (2AM PST).
+# run updates on Mondays and Thursdays: cargo at 10AM UTC (2AM PST), everything
+# else at 3AM UTC. Updates are grouped to reduce the number of individual PRs.
 version: 2
 updates:
   - package-ecosystem: cargo
     directory: "/"
     schedule:
-      interval: daily
-      time: "10:00"
+      interval: "cron"
+      cronjob: "0 10 * * 1,4"
       timezone: "UTC"
     allow:
       - dependency-type: all
@@ -17,18 +18,29 @@ updates:
           - kube
           - kube-*
         update-types: [major, minor]
+      # Must stay last: a dependency joins the first group it matches.
+      cargo-minor-patch:
+        update-types: [minor, patch]
 
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
-      interval: "weekly"
-      day: friday
-      time: "03:00"
+      interval: "cron"
+      cronjob: "0 3 * * 1,4"
       timezone: Etc/UTC
+    groups:
+      actions:
+        patterns:
+          - "*"
 
   - package-ecosystem: "docker"
     directories:
       - "/examples"
     schedule:
-      interval: "weekly"
-      day: "sunday"
+      interval: "cron"
+      cronjob: "0 3 * * 1,4"
+      timezone: Etc/UTC
+    groups:
+      docker:
+        patterns:
+          - "*"

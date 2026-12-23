@@ -355,8 +355,9 @@ impl<S> Runtime<S> {
     /// If the underlying stream encounters errors, the request is retried (potentially after a
     /// delay).
     ///
-    /// The runtime is not considered initialized until the returned stream returns at least one
-    /// event.
+    /// While the returned stream is alive, the runtime is not considered initialized until the
+    /// stream completes its initial list (i.e. yields [`watcher::Event::InitDone`]). Dropping the
+    /// stream also releases its initialization handle.
     ///
     /// The return stream terminates when the runtime receives a shutdown signal.
     pub fn watch<T>(
@@ -370,7 +371,7 @@ impl<S> Runtime<S> {
     {
         let watch = self.watch_inner(api, watcher_config);
         let successful = errors::LogAndSleep::fixed_delay(self.error_delay, watch);
-        let initialized = self.initialized.add_handle().release_on_ready(successful);
+        let initialized = release_on_init_done(self.initialized.add_handle(), successful);
         shutdown::CancelOnShutdown::new(self.shutdown_rx.clone(), initialized)
     }
 
@@ -412,8 +413,9 @@ impl<S> Runtime<S> {
     /// The returned [`Store`] is updated as the returned stream is polled. If the underlying stream
     /// encounters errors, the request is retried (potentially after a delay).
     ///
-    /// The runtime is not considered initialized until the returned stream returns at least one
-    /// event.
+    /// While the returned stream is alive, the runtime is not considered initialized until the
+    /// stream completes its initial list (i.e. yields [`watcher::Event::InitDone`]). Dropping the
+    /// stream also releases its initialization handle.
     ///
     /// The return stream terminates when the runtime receives a shutdown signal.
     pub fn cache<T>(
@@ -431,7 +433,7 @@ impl<S> Runtime<S> {
         let watch = self.watch_inner(api, watcher_config);
         let cached = reflector::reflector(writer, watch);
         let successful = errors::LogAndSleep::fixed_delay(self.error_delay, cached);
-        let initialized = self.initialized.add_handle().release_on_ready(successful);
+        let initialized = release_on_init_done(self.initialized.add_handle(), successful);
         let graceful = shutdown::CancelOnShutdown::new(self.shutdown_rx.clone(), initialized);
 
         (store, graceful)
@@ -624,14 +626,27 @@ impl Runtime<NoServer> {
 
         let admin = admin.spawn();
 
-        // Set the admin readiness to succeed once all initilization handles have been released.
+        // Set the admin readiness to succeed once all initialization handles have been released.
         let ready = admin.readiness();
         tokio::spawn(async move {
-            initialized.initialized().await;
-            ready.set(true);
-            tracing::debug!("initialized");
+            let shutdown = shutdown_rx.signaled();
+            tokio::pin!(shutdown);
 
-            drop(shutdown_rx.signaled().await);
+            tokio::select! {
+                biased;
+
+                release = &mut shutdown => {
+                    drop(release);
+                    tracing::debug!("shutdown before initialized");
+                    return;
+                }
+                _ = initialized.initialized() => {
+                    ready.set(true);
+                    tracing::debug!("initialized");
+                }
+            }
+
+            drop(shutdown.await);
             ready.set(false);
             tracing::debug!("shutdown");
         });
@@ -640,6 +655,16 @@ impl Runtime<NoServer> {
 
         Ok(())
     }
+}
+
+fn release_on_init_done<T, S>(
+    handle: initialized::Handle,
+    stream: S,
+) -> impl Stream<Item = watcher::Event<T>>
+where
+    S: Stream<Item = watcher::Event<T>>,
+{
+    handle.release_when(stream, |ev| matches!(ev, watcher::Event::InitDone))
 }
 
 // === impl LogSettings ===
@@ -670,5 +695,47 @@ impl RuntimeMetrics {
         let watch =
             metrics::ResourceWatchMetrics::register(registry.sub_registry_with_prefix("watch"));
         Self { client, watch }
+    }
+}
+
+#[cfg(test)]
+mod test {
+    use super::*;
+    use tokio_stream::wrappers::ReceiverStream;
+    use tokio_test::{assert_pending, assert_ready, task};
+
+    #[tokio::test]
+    async fn watch_initializes_on_init_done() {
+        let mut init = Initialized::default();
+        let (tx, rx) = tokio::sync::mpsc::channel(4);
+        let mut stream = task::spawn(release_on_init_done(
+            init.add_handle(),
+            ReceiverStream::new(rx),
+        ));
+        let mut init = task::spawn(init.initialized());
+
+        assert_pending!(stream.poll_next());
+        assert_pending!(init.poll());
+
+        tx.try_send(watcher::Event::Init).unwrap();
+        assert!(matches!(
+            assert_ready!(stream.poll_next()),
+            Some(watcher::Event::Init)
+        ));
+        assert_pending!(init.poll());
+
+        tx.try_send(watcher::Event::InitApply("a")).unwrap();
+        assert!(matches!(
+            assert_ready!(stream.poll_next()),
+            Some(watcher::Event::InitApply("a"))
+        ));
+        assert_pending!(init.poll());
+
+        tx.try_send(watcher::Event::InitDone).unwrap();
+        assert!(matches!(
+            assert_ready!(stream.poll_next()),
+            Some(watcher::Event::InitDone)
+        ));
+        assert_ready!(init.poll());
     }
 }
